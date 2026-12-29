@@ -1,0 +1,11 @@
+torch
+torchvision
+timm
+transformers
+segmentation-models-pytorch
+ultralytics
+rfdetr[train,augment]
+scikit-learn
+scipy
+pandas
+pillow

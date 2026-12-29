@@ -1,0 +1,37 @@
+"""ResNet-50: baseline ที่ใช้เทียบกับโมเดลอื่น
+
+    python -m model.resnet50
+"""
+import timm
+import torch
+
+from model.common import fit_classifier, make_predictor, parse_args
+
+NAME = "resnet50"
+ARCH = "resnet50.a1_in1k"
+
+
+def build(pretrained):
+    return timm.create_model(ARCH, pretrained=pretrained, num_classes=6)
+
+
+def train(args):
+    model = build(pretrained=True)
+    head = model.fc
+    head_ids = {id(p) for p in head.parameters()}
+    groups = [
+        {"params": [p for p in model.parameters() if id(p) not in head_ids], "lr": 1e-4},
+        {"params": list(head.parameters()), "lr": 1e-3},
+    ]
+    fit_classifier(NAME, model, head, groups, args)
+
+
+def load(run_dir):
+    saved = torch.load(run_dir / "best.pt", map_location="cpu")
+    model = build(pretrained=False)
+    model.load_state_dict(saved["state"])
+    return make_predictor(model, saved["size"])
+
+
+if __name__ == "__main__":
+    train(parse_args())

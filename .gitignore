@@ -1,0 +1,7 @@
+.venv/
+.vscode/
+runs/
+data/*
+!data/splits.csv
+__pycache__/
+cpp/build/
