@@ -13,7 +13,7 @@ data/
   splits.csv            ผลการแบ่ง train/val/test
 model/                  โมเดลละ 1 ไฟล์
   resnet50.py           baseline
-  vit.py  dinov3.py  yolo26.py  unet.py  rf_detr.py  sam_3.py
+  vit.py  dinov3.py  yolo26.py  unet.py  rf_detr.py
   common.py             ส่วนที่ใช้ร่วมกัน: อ่านข้อมูล ลูปเทรน การวัดผล
 python/
   server.py             เว็บ
@@ -55,7 +55,6 @@ python -m venv .venv
 การเทรนซ้ำจะเขียนทับผลเดิมของโมเดลนั้น
 
 ถ้าเครื่องไม่มี GPU ให้ใช้ `colab_train.ipynb` แล้วคัดลอกโฟลเดอร์ `runs` กลับมาวางที่นี่
-SAM 3 ต้องขอสิทธิ์ที่ https://huggingface.co/facebook/sam3 ก่อน
 
 ## 4. สรุปผล
 

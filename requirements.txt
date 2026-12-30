@@ -1,7 +1,6 @@
 torch
 torchvision
 timm
-transformers
 segmentation-models-pytorch
 ultralytics
 rfdetr[train,augment]

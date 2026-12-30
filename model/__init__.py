@@ -21,7 +21,6 @@ MODELS = {
     "yolo26": "YOLO26n-cls",
     "unet": "U-Net",
     "rf_detr": "RF-DETR Nano",
-    "sam_3": "SAM 3",
 }
 
 # ชื่อ label ตั้งจากการดูรูปตัวอย่าง ไม่ใช่ชื่อทางการของชุดข้อมูล
