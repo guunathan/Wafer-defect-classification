@@ -64,41 +64,6 @@ SAM 3 ต้องขอสิทธิ์ที่ https://huggingface.co/faceb
 ```
 .venv\Scripts\python python\final_test.py
 ```
-
-## 5. ตรวจว่า C++ พร้อมหรือยัง (Windows)
-
-VS Code เป็นแค่โปรแกรมแก้โค้ด ตัวที่แปลงโค้ด C++ เป็นโปรแกรมคือ compiler ซึ่งต้องติดตั้งแยก
-
-1. กด Start พิมพ์ `developer` แล้วเปิด **Developer PowerShell for VS** (หรือ Developer Command Prompt) ถ้าค้นไม่เจอ แปลว่ายังไม่ได้ติดตั้ง
-2. พิมพ์ทีละบรรทัด
-
-   ```
-   cl
-   cmake --version
-   ```
-
-   - `cl` ขึ้น `Microsoft (R) C/C++ Optimizing Compiler Version ...` แปลว่ามี compiler แล้ว
-   - `cmake --version` ขึ้นเลขเวอร์ชัน แปลว่ามีตัวช่วย build แล้ว
-3. ใน VS Code กด `Ctrl+Shift+X` ค้นหา `C/C++` ของ Microsoft ถ้าขึ้นปุ่ม Install แปลว่ายังไม่มี ให้กดติดตั้ง
-
-ถ้าข้อ 1 หรือ 2 ไม่ผ่าน: ดาวน์โหลด **Build Tools for Visual Studio** จาก https://visualstudio.microsoft.com/downloads/ ตอนติดตั้งติ๊ก **Desktop development with C++** แล้วเริ่มข้อ 1 ใหม่
-
-macOS: เปิด Terminal พิมพ์ `clang++ --version` ถ้าไม่มีให้รัน `xcode-select --install` ส่วน CMake ติดตั้งด้วย `brew install cmake`
-
-## 6. รันฝั่ง C++
-
-Windows ให้พิมพ์ใน Developer PowerShell หน้าต่างเดิม (ใช้ `cd` เข้ามาที่โฟลเดอร์นี้ก่อน)
-
-```
-cmake -S cpp -B cpp/build
-cmake --build cpp/build --config Release
-.\cpp\build\server.exe
-```
-
-macOS หรือ Linux เปลี่ยนบรรทัดสุดท้ายเป็น `./cpp/build/server`
-
-เปิด http://127.0.0.1:8001 ถ้าแก้ `server.cpp` ต้องรันบรรทัดที่ 2 ใหม่ทุกครั้ง เพราะ C++ ต้องแปลงโค้ดเป็นโปรแกรมก่อน ส่วน Python แก้แล้วรันได้เลย
-
 ## ถ้ารูปอยู่ที่อื่น
 
 ใส่ path ของโฟลเดอร์รูปต่อท้าย เช่น
