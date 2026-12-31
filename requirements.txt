@@ -8,3 +8,6 @@ scikit-learn
 scipy
 pandas
 pillow
+grad-cam
+fastapi
+uvicorn

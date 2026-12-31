@@ -8,7 +8,7 @@ import timm
 import torch
 from torch import nn
 
-from model.common import (DEVICE, Run, SemDataset, balanced_sampler, compute_metrics, count_params, load_split,
+from model.common import (DEVICE, IMAGENET, Run, SemDataset, balanced_sampler, compute_metrics, count_params, load_split,
                           make_loader, parse_args, seed_all, to_tensor)
 
 NAME = "dinov3"
@@ -29,6 +29,17 @@ def features(backbone, x):
     """ต่อ class token กับค่าเฉลี่ยของ patch token"""
     tokens = backbone.forward_features(x.to(DEVICE))
     return torch.cat([tokens[:, 0], tokens[:, backbone.num_prefix_tokens:].mean(1)], 1).float()
+
+
+class Classifier(nn.Module):
+    """รวมตัวหลักกับ head เป็นโมเดลเดียว สำหรับ Score-CAM"""
+
+    def __init__(self, backbone, head):
+        super().__init__()
+        self.backbone, self.head = backbone, head
+
+    def forward(self, x):
+        return self.head(features(self.backbone, x))
 
 
 def extract(backbone, df, args, train, run, done, total):
@@ -100,6 +111,9 @@ def load(run_dir):
         x = to_tensor(img, saved["size"])[None]
         return head(features(backbone, x)).softmax(1)[0].cpu().numpy()
 
+    predict.cam = {"model": Classifier(backbone, head), "size": saved["size"], "norm": IMAGENET,
+                   "prefix": backbone.num_prefix_tokens,
+                   "layers": {str(n): backbone.blocks[n - 1].norm1 for n in (4, 8, 12)}, "default": "8"}
     return predict
 
 

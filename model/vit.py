@@ -31,7 +31,10 @@ def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location="cpu")
     model = build(False, saved["size"])
     model.load_state_dict(saved["state"])
-    return make_predictor(model, saved["size"], NORM)
+    predict = make_predictor(model, saved["size"], NORM)
+    predict.cam = {"model": model, "size": saved["size"], "norm": NORM, "prefix": model.num_prefix_tokens,
+                   "layers": {str(n): model.blocks[n - 1].norm1 for n in (4, 8, 12)}, "default": "8"}
+    return predict
 
 
 if __name__ == "__main__":

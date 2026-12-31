@@ -5,7 +5,7 @@
 import timm
 import torch
 
-from model.common import fit_classifier, make_predictor, parse_args
+from model.common import IMAGENET, fit_classifier, make_predictor, parse_args
 
 NAME = "resnet50"
 ARCH = "resnet50.a1_in1k"
@@ -30,7 +30,10 @@ def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location="cpu")
     model = build(pretrained=False)
     model.load_state_dict(saved["state"])
-    return make_predictor(model, saved["size"])
+    predict = make_predictor(model, saved["size"])
+    predict.cam = {"model": model, "size": saved["size"], "norm": IMAGENET,
+                   "layers": {str(n): getattr(model, f"layer{n}") for n in (2, 3, 4)}, "default": "4"}
+    return predict
 
 
 if __name__ == "__main__":

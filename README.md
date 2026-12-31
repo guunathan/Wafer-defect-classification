@@ -1,78 +1,151 @@
-# ตรวจตำหนิ SEM: เทรน เปรียบเทียบ และทดลองโมเดลบนเว็บ local
+# ตรวจและจำแนกตำหนิบนแผ่นเวเฟอร์จากภาพ SEM
 
-หน้าเว็บสุ่มรูปจาก validate set ให้โมเดลที่ดีที่สุดทำนาย พร้อมจับเวลา และแสดงผลการเทรนของทุกโมเดลแบบเรียลไทม์
+## 1. กำลังทำอะไร และแก้ปัญหาอะไร
+
+การผลิตเซมิคอนดักเตอร์ใช้กล้องจุลทรรศน์อิเล็กตรอน (SEM) ถ่ายภาพตำหนิบนแผ่นเวเฟอร์ แล้วต้องแยกว่าเป็นตำหนิชนิดไหนเพื่อหาสาเหตุ
+การให้คนดูทีละภาพใช้เวลามาก งานนี้จึงเทรนโมเดลให้จำแนกภาพเป็น 6 label แทน
+
+มี 2 เรื่องที่ทำให้งานนี้ยาก
+
+- **ข้อมูลไม่สมดุลมาก** label 3 มีถึง 87% ถ้าโมเดลตอบ 3 ทุกภาพก็ได้ accuracy 87% แล้ว จึงเลือกโมเดลด้วย macro-F1 แทน
+- **คะแนนสูงไม่ได้แปลว่าโมเดลเข้าใจ** โมเดลอาจจำพื้นหลังหรือตำแหน่งในภาพ จึงใช้ Score-CAM ตรวจว่าโมเดลมองที่ตำหนิจริงหรือไม่
+
+| label | ความหมาย* | จำนวนภาพ |
+|---|---|---|
+| 1 | รอยขูด/คราบ | 55 |
+| 2 | เส้นบาง | 8 |
+| 3 | ก้อนอนุภาค | 4,008 |
+| 4 | หลุม | 289 |
+| 5 | จุดคราบ | 4 |
+| 6 | ไม่เห็นตำหนิ | 227 |
+
+\* ตั้งชื่อจากการดูภาพตัวอย่าง ไม่ใช่ชื่อทางการของชุดข้อมูล
+
+## 2. ขอบคุณแหล่งที่มาของข้อมูล
+
+ขอขอบคุณผู้จัดทำชุดข้อมูลทั้งสองที่เปิดให้ใช้ภายใต้สัญญาอนุญาต [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+- **Carinthia dataset** (ภาพและ label) โดย Corinna Kofler, Sabrina Strauß, Anja Zernig, Ernesto Lazaro Garcia, Michael Boxleitner, Beatrix Mayr, Isabell Dicillia-Kovatsch และ Claudia Anna Dohr (2024) https://doi.org/10.5281/zenodo.10715190
+- **Carinthia-S dataset** (mask ของตำหนิ) โดย Corinna Kofler และ Vahidin Hasić (2025) https://doi.org/10.5281/zenodo.16895427
+
+ภาพใน `docs/score_cam.png` ดัดแปลงจากชุดข้อมูลนี้ โดยวาดขอบตำหนิและวาง heat-map ทับ
+
+Score-CAM ใช้ไลบรารี [pytorch-grad-cam](https://github.com/jacobgil/pytorch-grad-cam)
+
+## 3. โครงสร้างและการทำงาน
 
 ```
-index.html              หน้าเว็บ
-colab_train.ipynb       เทรนบน Google Colab (มี GPU)
-requirements.txt        ไลบรารีที่ใช้
-data/
-  carinthia.csv         label ของแต่ละรูป
-  images/*.jpg          รูป
-  masks/*.png           mask ของตำหนิ (จาก Carinthia-S)
-  splits.csv            ผลการแบ่ง train/val/test
+ภาพ + label ──> split_data.py ──> เทรน 6 โมเดล ──> runs/<โมเดล>/ ──> FastAPI ──> หน้าเว็บ React
+              (70/15/15)          (model/*.py)     (น้ำหนัก + ผล)    (server.py)   (frontend/)
+```
+
+1. `split_data.py` แบ่งข้อมูล train/validate/test เป็น 70/15/15 แยกตาม label และจัดภาพที่เกือบเหมือนกันไว้ชุดเดียวกัน
+2. ไฟล์ใน `model/` เทรนโมเดลละไฟล์ แล้วบันทึกน้ำหนักและคะแนนลง `runs/`
+3. `server.py` อ่าน `runs/` และเลือกโมเดลที่ macro-F1 บน validate สูงสุดมาใช้เอง
+4. เมื่อกดสุ่มรูป หน้าเว็บเรียก API ตามลำดับ: สุ่มภาพจาก validate → ทำนาย → สร้าง heat-map แสดงทางขวาของภาพ
+
+| API | หน้าที่ |
+|---|---|
+| `GET /api/status` | ผลการเทรนทุกโมเดล และโมเดลที่ใช้อยู่ |
+| `GET /api/random` | สุ่มชื่อภาพจาก validate |
+| `GET /api/predict?file=` | ทำนาย label |
+| `GET /api/score-cam?file=&label=&layer=` | ภาพ heat-map ของ layer ที่เลือก |
+| `GET /image/{name}` | ภาพต้นฉบับ |
+
+ลองเรียก API ได้ที่ http://127.0.0.1:8000/docs
+
+```
+frontend/               หน้าเว็บ React (Vite)
 model/                  โมเดลละ 1 ไฟล์
   resnet50.py           baseline
   vit.py  dinov3.py  yolo26.py  unet.py  rf_detr.py
   common.py             ส่วนที่ใช้ร่วมกัน: อ่านข้อมูล ลูปเทรน การวัดผล
+  score_cam.py          สร้าง heat-map (รองรับ ViT, DINOv3, ResNet-50)
 python/
-  server.py             เว็บ
-  split_data.py         แบ่งข้อมูล 70/15/15
+  server.py             FastAPI
+  split_data.py         แบ่งข้อมูล
   train_all.py          เทรนหลายโมเดลต่อกัน
+  score_cam_report.py   ตรวจว่าโมเดลมองที่ตำหนิจริงหรือไม่
   final_test.py         วัดผลบน test set ครั้งเดียวตอนจบ
-runs/<โมเดล>/           ผลการเทรนและน้ำหนักโมเดล
-cpp/                    เว็บฉบับ C++ (สุ่มรูปอย่างเดียว)
+colab_train.ipynb       เทรนบน Google Colab (มี GPU)
+data/                   carinthia.csv, images/, masks/ (ดาวน์โหลดเอง) และ splits.csv
+runs/                   น้ำหนักและผลการเทรน (ไม่ได้อยู่ใน git)
 ```
 
-คำสั่งทั้งหมดรันใน Command Prompt จากโฟลเดอร์นี้
+### วิธีใช้
 
-## 1. ติดตั้ง (ครั้งเดียว)
+ต้องมี Python และ Node.js แล้วรันใน Command Prompt จากโฟลเดอร์นี้
+
+ติดตั้งครั้งแรก:
 
 ```
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python python\split_data.py
+npm --prefix frontend install
+npm --prefix frontend run build
 ```
 
-## 2. เปิดเว็บ
+เปิดเว็บที่ http://127.0.0.1:8000 (หยุดด้วย `Ctrl+C`):
 
 ```
 .venv\Scripts\python python\server.py
 ```
 
-เปิด http://127.0.0.1:8000 หยุดด้วย `Ctrl+C`
-
-## 3. เทรน
-
-เปิด Command Prompt อีกหน้าต่าง แล้วดูความคืบหน้าบนหน้าเว็บได้เลย
+เทรน ซึ่งจะเขียนทับผลเดิมของโมเดลนั้น:
 
 ```
-.venv\Scripts\python -m model.resnet50                  เทรนตัวเดียว
-.venv\Scripts\python python\train_all.py dinov3 vit      เทรนหลายตัวต่อกัน
+.venv\Scripts\python -m model.vit
+.venv\Scripts\python python\train_all.py resnet50 vit
 ```
 
-ปรับได้ด้วย `--epochs`, `--samples` (จำนวนรูปต่อ epoch), `--batch`, `--size`
-การเทรนซ้ำจะเขียนทับผลเดิมของโมเดลนั้น
+ตรวจด้วย Score-CAM (ประมาณ 10 นาทีบน CPU):
 
-ถ้าเครื่องไม่มี GPU ให้ใช้ `colab_train.ipynb` แล้วคัดลอกโฟลเดอร์ `runs` กลับมาวางที่นี่
+```
+.venv\Scripts\python python\score_cam_report.py
+```
+
+ถ้าแก้ไฟล์ใน `frontend/src` ให้รัน `npm --prefix frontend run build` ใหม่
 
 ## 4. สรุปผล
 
-โมเดลหลักคือตัวที่ macro-F1 บน validate สูงสุด เมื่อเทรนครบแล้ววัดบน test ครั้งเดียว
+### คะแนนของแต่ละโมเดล (validate 688 ภาพ)
 
-```
-.venv\Scripts\python python\final_test.py
-```
-## ถ้ารูปอยู่ที่อื่น
+| โมเดล | Accuracy | Macro-F1 |
+|---|---|---|
+| **ViT-S/16** (ใช้งานจริง) | 100.0% | 1.000 |
+| DINOv3 ViT-S/16 | 99.7% | 0.994 |
+| YOLO26n-cls | 99.4% | 0.990 |
+| ResNet-50 (baseline) | 99.6% | 0.979 |
+| U-Net | 99.6% | 0.960 |
+| RF-DETR Nano | 89.7% | 0.594 |
 
-ใส่ path ของโฟลเดอร์รูปต่อท้าย เช่น
+Macro-F1 เฉลี่ยจาก label 1, 3, 4, 6 เพราะ label 2 และ 5 มีใน validate แค่ label ละ 1 ภาพ
 
-```
-.venv\Scripts\python python\server.py "D:/my-data/images"
-.\cpp\build\server.exe "D:/my-data/images"
-```
+### โมเดลมองมั่วแล้วจำเอาหรือไม่
 
-## ที่มาของข้อมูล
+**ไม่ได้มองมั่ว** จากการตรวจ ViT การตัดสินใจขึ้นกับตำหนิและเงารอบตำหนิจริง ไม่ได้จำพื้นหลัง
 
-- รูปและ label: Carinthia dataset (CC BY 4.0) https://zenodo.org/records/10715190
-- mask: Carinthia-S dataset (CC BY 4.0) https://zenodo.org/records/16895427
+ตรวจด้วยภาพ validate ที่มีตำหนิ 103 ภาพ (label 3 สุ่มมา 50 ภาพ label อื่นใช้ทุกภาพ) เทียบกับ mask ตำหนิจริง ซึ่ง ViT ไม่เคยเห็นตอนเทรน
+
+| การทดสอบ | ผล | ตัวเทียบ |
+|---|---|---|
+| ลบตำหนิและเงาออก แล้วคำตอบเปลี่ยน | **95 จาก 103 ภาพ** (94 ภาพเปลี่ยนเป็น "ไม่เห็นตำหนิ") | ลบพื้นหลังขนาดเท่ากัน: 0 จาก 26 ภาพ |
+| จุดร้อนที่สุดของ heat-map อยู่บนตำหนิ | **101 จาก 103 ภาพ** | ใช้ heat-map ของภาพอื่น: 68 ภาพ, เดากลางภาพ: 98 ภาพ |
+| โมเดลที่ไม่ได้เรียน (สุ่มน้ำหนัก) ชี้ถูก | 8 จาก 25 ภาพ | ViT ที่เทรนแล้ว บนภาพชุดเดียวกัน: 24 ภาพ |
+
+- **หลักฐานหลักคือการลบตำหนิ** พื้นหลังและลายจุดยังอยู่ครบ แต่โมเดลเลิกตอบ label เดิม ถ้าโมเดลจำพื้นหลัง คำตอบต้องไม่เปลี่ยน
+- **จุดร้อนของ heat-map อย่างเดียวพิสูจน์ไม่ได้** เพราะตำหนิส่วนใหญ่อยู่กลางภาพ แค่เดากลางภาพก็ถูก 98 ภาพ แต่ใน 5 ภาพที่ตำหนิไม่อยู่กลางภาพ Score-CAM ชี้ถูกทั้ง 5
+
+![ตัวอย่าง Score-CAM ของแต่ละ label](docs/score_cam.png)
+
+แถวบนคือภาพเดิม แถวล่างคือ Score-CAM ที่ layer 8 เส้นเขียวคือขอบตำหนิจริง
+ตัวอย่าง label 4 ในภาพนี้เป็น 1 ใน 2 ภาพที่ heat-map ชี้ผิดที่ แต่เมื่อลบหลุมออก โมเดลก็เปลี่ยนคำตอบ
+
+### ข้อจำกัด
+
+- **โมเดลใช้เงาช่วยตัดสิน** ในการทดลองแรกที่ลบเฉพาะก้อนอนุภาคแต่ยังเหลือเงา โมเดลยังตอบ label 3 อยู่ 43 จาก 49 ภาพ ถ้าเปลี่ยนมุมหรือแสงของกล้อง ผลอาจแย่ลง
+- **มี 8 ภาพที่ลบตำหนิแล้วยังตอบเหมือนเดิม** (label 3 จำนวน 6 ภาพ และ label 4 จำนวน 2 ภาพ) ยังไม่ทราบสาเหตุ
+- **label 2 และ 5 ยังสรุปไม่ได้** เพราะมีภาพทั้งหมดแค่ 8 และ 4 ภาพ
+- **คะแนน 100% อาจสูงเกินจริง** เพราะใช้ validate เลือกโมเดลด้วย และยังไม่ได้วัดบน test set
+- **ภาพทั้งหมดมาจากการผลิตชั้นเดียว** ยังไม่รู้ว่าใช้กับชั้นอื่นหรือเครื่องอื่นได้ดีแค่ไหน
+- **Score-CAM ปรับจากสูตรเดิม** ใช้ 48 channel จาก 384 และลบค่าเฉลี่ยออก เพราะสูตรเดิมกับ ViT ตัวนี้ให้ผลไม่ต่างจากการสุ่ม สูตรนี้เลือกจากภาพ train เพียง 6 ภาพ

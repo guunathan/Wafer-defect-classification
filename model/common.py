@@ -3,6 +3,7 @@
 ทุกไฟล์โมเดลมี 2 ฟังก์ชันเหมือนกัน
     train(args)    เทรนแล้วบันทึกผลลง runs/<ชื่อ>/
     load(run_dir)  คืนฟังก์ชัน predict(รูป PIL) -> ความน่าจะเป็นของ label 1-6
+                   โมเดลที่ใช้ Score-CAM ได้จะมี predict.cam บอก layer ที่ดูได้ (ใช้ใน score_cam.py)
 """
 import argparse
 import json

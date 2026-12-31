@@ -4,4 +4,5 @@ runs/
 data/*
 !data/splits.csv
 __pycache__/
-cpp/build/
+frontend/node_modules/
+frontend/dist/
