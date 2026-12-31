@@ -12,6 +12,7 @@ import csv
 import importlib
 import json
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +21,15 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# ถ้าเปิดด้วย python ตัวอื่น ให้เปิดใหม่ด้วยตัวใน .venv เพราะไลบรารีของโมเดล (เช่น timm) อยู่ที่นั่น
+VENV_PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
+if __name__ == "__main__" and VENV_PYTHON.exists() and Path(sys.prefix).resolve() != ROOT / ".venv":
+    try:
+        sys.exit(subprocess.run([str(VENV_PYTHON), *sys.argv]).returncode)
+    except KeyboardInterrupt:
+        sys.exit()
+
 sys.path.insert(0, str(ROOT))
 from model import CLASS_NAMES, MODELS, RUNS, SPLITS  # noqa: E402
 
