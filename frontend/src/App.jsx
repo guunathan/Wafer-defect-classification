@@ -3,17 +3,18 @@ import { getStatus } from "./api.js";
 import Dashboard from "./Dashboard.jsx";
 import Inspector from "./Inspector.jsx";
 
+// หน้าหลัก
 export default function App() {
   const [status, setStatus] = useState(null);
 
-  // ถามผลการเทรนทุก 2 วินาที
+  // อัปเดตผลการเทรนทุก 2 วินาที
   useEffect(() => {
     let timer, stopped = false;
     async function refresh() {
       try {
         const data = await getStatus();
         if (!stopped) setStatus(data);
-      } catch { /* server ปิดอยู่ รอบหน้าลองใหม่ */ }
+      } catch {}
       if (!stopped) timer = setTimeout(refresh, 2000);
     }
     refresh();

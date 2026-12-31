@@ -1,8 +1,10 @@
 import { pct } from "./api.js";
 
+// ข้อความสถานะ
 const STATES = { waiting: "ยังไม่ได้เทรน", training: "กำลังเทรน", done: "เทรนเสร็จแล้ว", error: "เกิดข้อผิดพลาด", stopped: "หยุดกลางคัน" };
 const PHASES = { features: "กำลังสกัด feature", train: "กำลังเทรน", evaluate: "กำลังวัดผลสุดท้าย" };
 
+// คอลัมน์ของตารางเปรียบเทียบ
 const COLUMNS = [
   ["Accuracy", (r) => pct(r.accuracy)],
   ["Macro-F1", (r) => pct(r.macro_f1)],
@@ -14,6 +16,7 @@ const COLUMNS = [
   ["พารามิเตอร์", (r) => (r.params_m == null ? "–" : r.params_m.toFixed(1) + "M")],
 ];
 
+// แถบความคืบหน้า
 function Progress({ name, status: s }) {
   const inEpoch = s.steps ? s.step / s.steps : 1;
   const single = s.phase === "features" || s.phase === "evaluate";
@@ -26,6 +29,7 @@ function Progress({ name, status: s }) {
   );
 }
 
+// การ์ดของแต่ละโมเดล
 function TrainingCard({ model }) {
   const { status, epochs, name } = model;
   const last = epochs.at(-1);
@@ -45,6 +49,7 @@ function TrainingCard({ model }) {
   );
 }
 
+// ผลการเทรนและตารางเปรียบเทียบ
 export default function Dashboard({ status }) {
   const { models, active, test } = status;
   return (

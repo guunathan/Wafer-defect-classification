@@ -1,10 +1,4 @@
-"""YOLO26n-cls: รุ่น classification ของ YOLO26 เล็กและเร็วที่สุดในกลุ่ม
-
-    python -m model.yolo26
-
-ใช้น้ำหนักและโครงสร้างจาก Ultralytics แต่เทรนด้วยลูปเดียวกับ ResNet และ ViT
-เพื่อให้ข้อมูล การสุ่ม และการวัดผลเหมือนกันทุกโมเดล
-"""
+# YOLO26n-cls: โมเดลที่เล็กและเร็วที่สุด
 import os
 
 import torch
@@ -17,9 +11,11 @@ os.environ.setdefault("YOLO_CONFIG_DIR", str(ROOT / "runs"))
 
 NAME = "yolo26"
 WEIGHTS = ROOT / "runs" / "weights" / "yolo26n-cls.pt"
-NORM = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))  # YOLO รับค่าพิกเซล 0-1 โดยไม่ normalize
+# YOLO ไม่ต้อง normalize
+NORM = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
 
 
+# สร้างโมเดลและเปลี่ยน head เป็น 6 label
 def build():
     from ultralytics import YOLO
 
@@ -30,6 +26,7 @@ def build():
     return model, head.linear
 
 
+# เทรน โดย head เรียนเร็วกว่าตัวหลัก
 def train(args):
     model, head = build()
     head_ids = {id(p) for p in head.parameters()}
@@ -40,6 +37,7 @@ def train(args):
     fit_classifier(NAME, model, head, groups, args, NORM)
 
 
+# โหลดโมเดลที่เทรนแล้ว
 def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location="cpu")
     model, _ = build()

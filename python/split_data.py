@@ -1,10 +1,4 @@
-"""แบ่งข้อมูล train/val/test 70/15/15 แยกทีละ label แล้วบันทึกเป็น data/splits.csv
-
-    python python/split_data.py
-
-- seed คงที่ รันกี่ครั้งก็ได้ผลเดิม และทุกโมเดลใช้ไฟล์นี้ไฟล์เดียวกัน
-- รูปที่แทบเหมือนกันถูกจับเป็นกลุ่ม และทั้งกลุ่มอยู่ชุดเดียวกันเสมอ
-"""
+# แบ่งข้อมูล train/val/test 70/15/15 แยกตาม label
 from pathlib import Path
 
 import numpy as np
@@ -15,23 +9,25 @@ from scipy.sparse.csgraph import connected_components
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 42
-TWIN = 0.98  # ความคล้าย (correlation) ที่ถือว่าเป็นรูปเกือบซ้ำ
+# คล้ายเกินนี้ถือว่าเป็นรูปซ้ำ
+TWIN = 0.98
 
 
+# จัดกลุ่มรูปที่เกือบซ้ำกัน
 def twin_groups(files):
-    """คืนเลขกลุ่มของแต่ละรูป รูปที่คล้ายกันมากได้เลขเดียวกัน"""
     vectors = []
     for name in files:
         img = Image.open(ROOT / "data/images" / name).crop((4, 4, 470, 470)).resize((48, 48))
         g = np.asarray(img, np.float32)
-        g = g - (g.mean(0) + g.mean(1)[:, None] - g.mean())  # ตัดแสงไล่ระดับของพื้นหลังออก
+        # ตัดแสงพื้นหลังออก
+        g = g - (g.mean(0) + g.mean(1)[:, None] - g.mean())
         vectors.append((g / (np.linalg.norm(g) + 1e-6)).ravel())
     v = np.array(vectors)
     return connected_components(csr_matrix(v @ v.T > TWIN), directed=False)[1]
 
 
+# เติม val และ test ก่อน ที่เหลือเป็น train
 def split_label(groups, rng):
-    """แบ่งรูปของ label เดียว: เติม val และ test ให้ครบ 15% ก่อน ที่เหลือเป็น train"""
     n = len(groups)
     target = max(1, round(0.15 * n))
     result = np.full(n, "train", dtype=object)
@@ -46,6 +42,7 @@ def split_label(groups, rng):
     return result
 
 
+# แบ่งทุก label แล้วบันทึก
 def main():
     df = pd.read_csv(ROOT / "data/carinthia.csv", sep=";")[["file_name", "label"]]
     groups = twin_groups(df.file_name)
@@ -55,6 +52,7 @@ def main():
         idx = np.flatnonzero(df.label == label)
         df.loc[idx, "split"] = split_label(groups[idx], rng)
 
+    # ตรวจว่ารูปซ้ำไม่อยู่คนละชุด
     leaked = df.groupby(groups).split.nunique().max() > 1
     assert not leaked, "near-duplicate images ended up in different splits"
     df.to_csv(ROOT / "data/splits.csv", index=False)

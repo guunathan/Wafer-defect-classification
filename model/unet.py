@@ -1,9 +1,4 @@
-"""U-Net: ระบายว่าพิกเซลไหนเป็นตำหนิชนิดใด แล้วสรุปเป็น label ของทั้งรูป
-
-    python -m model.unet
-
-ใช้ mask จาก Carinthia-S (data/masks) รูปที่ไม่พบตำหนิเลยถือเป็น label 6
-"""
+# U-Net: หาพื้นที่ตำหนิ แล้วสรุปเป็น label
 import numpy as np
 import segmentation_models_pytorch as smp
 import torch
@@ -16,14 +11,16 @@ from model.common import (DEVICE, GPU, Run, augment, balanced_sampler, compute_m
                           load_split, make_loader, open_image, parse_args, seed_all, to_tensor)
 
 NAME = "unet"
-MIN_PIXELS = 10  # พบตำหนิน้อยกว่านี้ถือว่าไม่มีตำหนิ
+# น้อยกว่านี้ถือว่าไม่มีตำหนิ
+MIN_PIXELS = 10
 
 
+# สร้างโมเดล 6 ช่อง: พื้นหลัง + label 1-5
 def build(pretrained):
-    # 6 ช่อง = พื้นหลัง + label 1-5 (label 6 คือไม่มีตำหนิ จึงไม่มีช่องของตัวเอง)
     return smp.Unet("resnet18", encoder_weights="imagenet" if pretrained else None, classes=6)
 
 
+# ชุดข้อมูลรูปกับ mask
 class MaskDataset(Dataset):
     def __init__(self, df, size, train=False):
         self.df, self.size, self.train = df, size, train
@@ -43,20 +40,21 @@ class MaskDataset(Dataset):
         return to_tensor(img, self.size), target, label - 1
 
 
+# รวมผลรายพิกเซลเป็น label ของรูป
 def image_probs(pixel_probs):
-    """ความน่าจะเป็นรายพิกเซล [6, H, W] (0 = พื้นหลัง) -> ความน่าจะเป็นของ label 1-6 ทั้งรูป"""
     flat = pixel_probs.flatten(1)
     found = flat.argmax(0) > 0
-    if found.sum() < MIN_PIXELS:  # ไม่พบตำหนิ: ดูจุดที่น่าสงสัยที่สุดเพื่อบอกความมั่นใจ
+    # ไม่พบตำหนิ ใช้จุดที่น่าสงสัยที่สุด
+    if found.sum() < MIN_PIXELS:
         found = torch.zeros_like(found)
         found[(1 - flat[0]).topk(MIN_PIXELS).indices] = True
     mean = flat[:, found].mean(1)
     return torch.cat([mean[1:], mean[:1]])
 
 
+# วัดคะแนนและ IoU
 @torch.inference_mode()
 def evaluate(model, loader):
-    """คืนผลระดับรูป และ IoU เฉลี่ยของพื้นที่ตำหนิ (เฉพาะรูปที่มีตำหนิ)"""
     model.eval()
     y, pred, ious = [], [], []
     for x, target, label in loader:
@@ -70,6 +68,7 @@ def evaluate(model, loader):
     return compute_metrics(np.array(y), np.array(pred)), float(np.mean(ious))
 
 
+# เทรนด้วย mask ตำหนิ
 def train(args):
     seed_all()
     run = Run(NAME, args.epochs)
@@ -114,6 +113,7 @@ def train(args):
         raise
 
 
+# โหลดโมเดลที่เทรนแล้ว
 def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location="cpu")
     model = build(pretrained=False)

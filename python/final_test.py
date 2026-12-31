@@ -1,7 +1,4 @@
-"""วัดโมเดลที่ดีที่สุดบน test set ครั้งเดียวหลังเทรนครบทุกตัว แล้วบันทึกเป็น runs/test_result.json
-
-    python python/final_test.py
-"""
+# วัดโมเดลที่ดีที่สุดบน test set ครั้งเดียว
 import importlib
 import json
 import sys
@@ -9,13 +6,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from model import MODELS, RUNS  # noqa: E402
-from model.common import evaluate_predictor, write_json  # noqa: E402
+from model import MODELS, RUNS
+from model.common import evaluate_predictor, write_json
 
 out = RUNS / "test_result.json"
+# กันการวัดซ้ำ
 if out.exists():
     sys.exit(f"Test set was already used: {out}\nDelete that file only if you really want to measure again.")
 
+# รวมผลของทุกโมเดล
 results = {}
 for key in MODELS:
     file = RUNS / key / "result.json"
@@ -25,6 +24,7 @@ for key in MODELS:
             results[key] = r
 if not results:
     sys.exit("No trained model yet.")
+# เลือกตัวที่ดีที่สุดแล้ววัดผล
 best = max(results, key=lambda k: (results[k]["macro_f1"], results[k]["accuracy"]))
 print("Best on validation:", MODELS[best])
 r = evaluate_predictor(importlib.import_module(f"model.{best}").load(RUNS / best), "test")

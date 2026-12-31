@@ -1,12 +1,4 @@
-"""เว็บ local: FastAPI ส่งข้อมูลโมเดลให้หน้าเว็บ React (frontend/dist)
-
-รันจากโฟลเดอร์ random-image-web:
-    .venv\\Scripts\\python python\\server.py
-ถ้ารูปอยู่ที่อื่น ใส่ path ต่อท้าย:
-    .venv\\Scripts\\python python\\server.py "D:/my-data/images"
-
-ดูรายการ API ทั้งหมดและลองเรียกได้ที่ http://127.0.0.1:8000/docs
-"""
+# เว็บ server: FastAPI + หน้าเว็บ React
 import argparse
 import subprocess
 import sys
@@ -14,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# ถ้าเปิดด้วย python ตัวอื่น ให้เปิดใหม่ด้วยตัวใน .venv เพราะไลบรารีของโมเดล (เช่น timm) อยู่ที่นั่น
+# สลับไปใช้ python ใน .venv เอง
 VENV_PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
 if __name__ == "__main__" and VENV_PYTHON.exists() and Path(sys.prefix).resolve() != ROOT / ".venv":
     try:
@@ -22,30 +14,31 @@ if __name__ == "__main__" and VENV_PYTHON.exists() and Path(sys.prefix).resolve(
     except KeyboardInterrupt:
         sys.exit()
 
-import csv  # noqa: E402
-import importlib  # noqa: E402
-import json  # noqa: E402
-import random  # noqa: E402
-import threading  # noqa: E402
-import time  # noqa: E402
+import csv
+import importlib
+import json
+import random
+import threading
+import time
 
-import uvicorn  # noqa: E402
-from fastapi import FastAPI, HTTPException, Response  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
-from fastapi.staticfiles import StaticFiles  # noqa: E402
+import uvicorn
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(ROOT))
-from model import CLASS_NAMES, IMAGES, MODELS, RUNS, SPLITS  # noqa: E402
+from model import CLASS_NAMES, IMAGES, MODELS, RUNS, SPLITS
 
-STALE_SECONDS = 300  # ไม่มีความคืบหน้านานกว่านี้ ถือว่าการเทรนหยุดไปแล้ว
+# เงียบเกินนี้ถือว่าหยุดเทรน
+STALE_SECONDS = 300
 DIST = ROOT / "frontend" / "dist"
 
 app = FastAPI(title="SEM defect API")
 images, labels, val_images = {}, {}, []
 
 
+# เก็บรายชื่อรูปและ label
 def load_images(folder):
-    """เก็บรายชื่อรูปครั้งเดียวตอนเริ่ม และเลือกเฉพาะ validate set ไว้สุ่ม (ถ้ายังไม่แบ่งข้อมูล ใช้ทุกรูป)"""
     images.update({p.name: p for p in Path(folder).glob("*.jpg")})
     if SPLITS.exists():
         with open(SPLITS, encoding="utf-8") as f:
@@ -57,8 +50,7 @@ def load_images(folder):
         val_images.extend(images)
 
 
-# ---------- ผลการเทรน ----------
-
+# อ่าน JSON ถ้าอ่านไม่ได้คืน None
 def read_json(path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -66,6 +58,7 @@ def read_json(path):
         return None
 
 
+# อ่านผลแต่ละ epoch
 def read_epochs(path):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -75,11 +68,13 @@ def read_epochs(path):
     for line in lines:
         try:
             rows.append(json.loads(line))
+        # ข้ามบรรทัดที่ยังเขียนไม่เสร็จ
         except ValueError:
-            pass  # บรรทัดสุดท้ายอาจกำลังถูกเขียนอยู่
+            pass
     return rows
 
 
+# รวมข้อมูลของโมเดล
 def model_info(key):
     status = read_json(RUNS / key / "status.json") or {"state": "waiting"}
     if status["state"] == "training" and time.time() - status["updated"] > STALE_SECONDS:
@@ -89,20 +84,19 @@ def model_info(key):
             "result": read_json(RUNS / key / "result.json")}
 
 
+# เลือกโมเดลที่ macro-F1 สูงสุด
 def best_model(infos):
-    """โมเดลที่เทรนเสร็จแล้วและ macro-F1 บน validate สูงสุด (เท่ากันดู accuracy)"""
     done = [m for m in infos if m["result"] and "macro_f1" in m["result"]]
     return max(done, key=lambda m: (m["result"]["macro_f1"], m["result"]["accuracy"]), default=None)
 
 
-# ---------- โมเดล ----------
-
-model_lock = threading.Lock()  # ใช้โมเดลทีละงาน เพราะ Score-CAM ดักค่าภายในโมเดลระหว่างคำนวณ
+# ใช้โมเดลทีละงาน
+model_lock = threading.Lock()
 loaded = {"id": None, "predict": None}
 
 
+# โหลดโมเดลที่ดีที่สุด (โหลดครั้งเดียว)
 def active_model():
-    """คืน (ชื่อโมเดล, ฟังก์ชัน predict) โหลดใหม่เฉพาะเมื่อโมเดลที่ดีที่สุดเปลี่ยน ต้องถือ model_lock ก่อนเรียก"""
     best = best_model([model_info(key) for key in MODELS])
     if best is None:
         raise HTTPException(409, "no_model")
@@ -113,12 +107,14 @@ def active_model():
     return best["name"], loaded["predict"]
 
 
+# อนุญาตเฉพาะรูปในรายชื่อ
 def image_path(name):
-    if name not in images:  # ส่งเฉพาะไฟล์ที่อยู่ในรายชื่อ
+    if name not in images:
         raise HTTPException(404, "image_not_found")
     return images[name]
 
 
+# เปิดรูปเป็นขาวดำ
 def open_gray(name):
     from PIL import Image
 
@@ -126,11 +122,9 @@ def open_gray(name):
         return img.convert("L")
 
 
-# ---------- API ----------
-
 @app.get("/api/status")
 def get_status():
-    """ผลการเทรนของทุกโมเดล และชื่อโมเดลที่ใช้อยู่"""
+    """ผลการเทรนทุกโมเดล"""
     infos = [model_info(key) for key in MODELS]
     best = best_model(infos)
     return {"models": infos, "active": best and best["key"], "classes": CLASS_NAMES,
@@ -139,13 +133,13 @@ def get_status():
 
 @app.get("/api/random")
 def get_random():
-    """สุ่มชื่อรูปจาก validate set"""
+    """สุ่มรูปจาก validate"""
     return {"file": random.choice(val_images)}
 
 
 @app.get("/api/predict")
 def get_predict(file: str):
-    """ทำนาย label ของรูปด้วยโมเดลที่ดีที่สุด"""
+    """ทำนาย label"""
     img = open_gray(file)
     with model_lock:
         name, predict = active_model()
@@ -161,7 +155,7 @@ def get_predict(file: str):
 
 @app.get("/api/score-cam", response_class=Response, responses={200: {"content": {"image/png": {}}}})
 def get_score_cam(file: str, label: int, layer: str):
-    """รูป PNG ที่วาง heat-map ของ label นั้นทับรูปเดิม"""
+    """สร้าง heat-map"""
     from model import score_cam
 
     img = open_gray(file)
@@ -176,10 +170,12 @@ def get_score_cam(file: str, label: int, layer: str):
 
 @app.get("/image/{name}")
 def get_image(name: str):
+    """ส่งไฟล์รูป"""
     return FileResponse(image_path(name), media_type="image/jpeg")
 
 
-if DIST.exists():  # ต้องอยู่ท้ายสุด เพราะรับทุก path ที่เหลือ
+# ส่งหน้าเว็บ (ต้องอยู่หลัง API ทั้งหมด)
+if DIST.exists():
     app.mount("/", StaticFiles(directory=DIST, html=True))
 
 
@@ -195,5 +191,5 @@ if __name__ == "__main__":
         print("Web page is not built yet. Run: cd frontend && npm install && npm run build")
     print(f"Found {len(images)} images, {len(val_images)} in the validation set")
     print(f"Open http://127.0.0.1:{args.port}  (press Ctrl+C to stop)", flush=True)
-    # 127.0.0.1 คือเข้าได้จากเครื่องนี้เท่านั้น
+    # เข้าได้จากเครื่องนี้เท่านั้น
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")

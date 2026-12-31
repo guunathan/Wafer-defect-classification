@@ -1,9 +1,4 @@
-"""RF-DETR Nano: หากรอบของตำหนิพร้อมชนิด แล้วใช้กรอบที่มั่นใจที่สุดเป็น label ของรูป
-
-    python -m model.rf_detr        (ควรมี GPU)
-
-กรอบสร้างจาก mask ของ Carinthia-S รูปละ 1 กรอบ รูปที่ไม่มีกรอบเลยถือเป็น label 6
-"""
+# RF-DETR Nano: หากรอบตำหนิ แล้วสรุปเป็น label
 import json
 import os
 import shutil
@@ -18,13 +13,14 @@ from model.common import DEVICE, GPU, Run, compute_metrics, count_params, load_s
 NAME = "rf_detr"
 
 
+# แปลงข้อมูลเป็นรูปแบบ COCO
 def write_coco(df, folder):
-    """สร้างชุดข้อมูลแบบ COCO: รูป + _annotations.coco.json"""
     folder.mkdir(parents=True)
     images, boxes = [], []
     for i, (name, label) in enumerate(zip(df.file_name, df.label)):
         try:
-            os.link(IMAGES / name, folder / name)  # ใช้ไฟล์เดิมร่วมกัน ไม่เปลืองพื้นที่
+            # ใช้ไฟล์เดิมร่วมกัน ประหยัดพื้นที่
+            os.link(IMAGES / name, folder / name)
         except OSError:
             shutil.copy(IMAGES / name, folder / name)
         images.append({"id": i, "file_name": name, "width": 480, "height": 480})
@@ -40,8 +36,8 @@ def write_coco(df, folder):
         json.dumps({"images": images, "annotations": boxes, "categories": categories}), encoding="utf-8")
 
 
+# รวมคะแนนกรอบเป็น label ของรูป
 def image_probs(classes, scores):
-    """คะแนนของกรอบทั้งหมด -> ความน่าจะเป็นของ label 1-6 (label 6 = ไม่มีกรอบไหนน่าเชื่อเกินครึ่ง)"""
     probs = np.zeros(6)
     for c, s in zip(classes, scores):
         if c < 5:
@@ -50,6 +46,7 @@ def image_probs(classes, scores):
     return probs / probs.sum()
 
 
+# ส่งความคืบหน้าให้หน้าเว็บ
 def progress_callback(run, labels, epochs):
     from pytorch_lightning import Callback
 
@@ -78,6 +75,7 @@ def progress_callback(run, labels, epochs):
     return Progress()
 
 
+# เทรน
 def train(args):
     import rfdetr.training as rf_training
     from rfdetr import RFDETRNano
@@ -88,15 +86,16 @@ def train(args):
     try:
         train_df, val_df = load_split("train"), load_split("val", args.limit)
         if args.samples < len(train_df):
+            # ลดจำนวนรูปโดยคงสัดส่วน label
             train_df = train_df.groupby("label", group_keys=False).sample(
                 frac=args.samples / len(train_df), random_state=0).reset_index(drop=True)
-        # หยิบรูปของ label ที่มีน้อยซ้ำไม่ได้ในรูปแบบนี้ จึงใช้ข้อมูลตามสัดส่วนจริง
         data = ROOT / "data" / "rf_detr_coco"
         shutil.rmtree(data, ignore_errors=True)
         write_coco(train_df, data / "train")
         write_coco(val_df, data / "valid")
 
         callback = progress_callback(run, val_df.label.to_numpy(), args.epochs)
+        # แทรกตัวรายงานความคืบหน้า
         rf_training.build_trainer = lambda *a, **k: build_trainer(
             *a, **{**k, "extra_callbacks": [*k.get("extra_callbacks", ()), callback]})
         output = run.dir / "output"
@@ -111,10 +110,12 @@ def train(args):
     except BaseException as e:
         run.status("error", message=f"{type(e).__name__}: {e}"[:300])
         raise
+    # คืนค่าเดิมของไลบรารี
     finally:
         rf_training.build_trainer = build_trainer
 
 
+# โหลดโมเดลที่เทรนแล้ว
 def load(run_dir):
     from rfdetr import RFDETRNano
 

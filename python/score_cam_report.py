@@ -1,15 +1,4 @@
-"""ตรวจว่าโมเดลมองที่ตำหนิจริง หรือมองมั่วแล้วจำเอา
-
-    .venv\\Scripts\\python python\\score_cam_report.py          โมเดลที่ดีที่สุด
-    .venv\\Scripts\\python python\\score_cam_report.py resnet50  ระบุโมเดลเอง
-
-ใช้รูป validate ที่มีตำหนิ เทียบกับ mask ตำหนิจริงจาก Carinthia-S (โมเดล classification ไม่เคยเห็น mask ตอนเทรน)
-1) จุดที่ heat-map ร้อนที่สุดอยู่บนตำหนิไหม เทียบกับการเดากลางรูป และการใช้ heat-map ของรูปอื่น
-2) ลบตำหนิออกจากรูปแล้วคำตอบเปลี่ยนไหม เทียบกับการลบพื้นหลังที่ขนาดและรูปร่างเท่ากัน
-3) โมเดลที่สุ่มน้ำหนักใหม่ (ไม่ได้เรียนอะไรเลย) ให้ heat-map ที่ชี้ตำหนิด้วยไหม ถ้าใช่ แปลว่า heat-map เชื่อไม่ได้
-
-บันทึกตัวเลขที่ runs/score_cam.json และรูปตัวอย่างที่ docs/score_cam.png
-"""
+# ตรวจว่าโมเดลมองที่ตำหนิจริง หรือมองมั่วแล้วจำเอา
 import copy
 import importlib
 import json
@@ -24,40 +13,49 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from model import MASKS, MODELS, RUNS  # noqa: E402
-from model import score_cam  # noqa: E402
-from model.common import crop_border, load_split, open_image, seed_all, write_json  # noqa: E402
+from model import MASKS, MODELS, RUNS
+from model import score_cam
+from model.common import crop_border, load_split, open_image, seed_all, write_json
 
-PER_LABEL = 50      # label 3 มี 601 รูป จึงสุ่มมาเท่านี้ ส่วน label อื่นใช้ทุกรูป
-RANDOM_MODEL = 25   # จำนวนรูปที่ใช้กับโมเดลสุ่มน้ำหนัก
-SIDE = 474          # ขนาดรูปหลังตัดขอบดำ
-MARGIN = 34         # ยอมให้คลาดได้ 1 patch ของ ViT (16 จาก 224 พิกเซล)
-SHADOW = 70         # ระยะรอบตำหนิที่ต้องลบด้วย เพื่อไม่ให้เหลือเงา ซึ่งโมเดลใช้เป็นเบาะแสได้
-BLOCK = 40          # ขนาดชิ้นพื้นหลังที่ใช้ปิดทับ
+# จำนวนรูปสูงสุดต่อ label
+PER_LABEL = 50
+# จำนวนรูปที่ลองกับโมเดลสุ่ม
+RANDOM_MODEL = 25
+# ขนาดรูปหลังตัดขอบดำ
+SIDE = 474
+# ระยะที่ยอมให้ชี้คลาด
+MARGIN = 34
+# ระยะรอบตำหนิที่ลบด้วย เพื่อไม่ให้เหลือเงา
+SHADOW = 70
+# ขนาดชิ้นพื้นหลังที่ใช้ปิดทับ
+BLOCK = 40
 
 
+# อ่าน mask ตำหนิ
 def load_mask(name):
     with Image.open(MASKS / f"{name[:-4]}.png") as m:
         return np.array(crop_border(m.convert("L"))) > 127
 
 
+# ขยายขอบ mask
 def grow(mask, margin=MARGIN):
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
     return cv2.dilate(np.uint8(mask), kernel) > 0
 
 
+# heat-map ขนาดเท่ารูป
 def heat_of(cam, img, label):
     return cv2.resize(score_cam.compute(cam, img, label), (SIDE, SIDE))
 
 
+# จุดร้อนสุดและความร้อนอยู่บนตำหนิแค่ไหน
 def pointing(heat, near):
-    """(จุดร้อนสุดอยู่บนตำหนิไหม, สัดส่วนความร้อนที่อยู่บนตำหนิ)"""
     peak = np.unravel_index(heat.argmax(), heat.shape)
     return bool(near[peak]), float(heat[near].sum() / max(heat.sum(), 1e-9))
 
 
+# หาที่ว่างบนพื้นหลังสำหรับรูปร่างเดียวกัน
 def move_away(mask, rng):
-    """เลื่อนรูปร่างเดิมไปไว้บนพื้นหลังโดยไม่ทับตำหนิ คืน None ถ้าไม่มีที่ว่างพอ"""
     ys, xs = np.nonzero(mask)
     for _ in range(300):
         dy = rng.integers(-ys.min(), SIDE - ys.max())
@@ -69,18 +67,16 @@ def move_away(mask, rng):
     return None
 
 
+# ปิดบริเวณที่เลือกด้วยพื้นหลังจริง
 def erase(img, area, keep_out, rng):
-    """ปิดบริเวณนั้นด้วยชิ้นพื้นหลังจริงจากรูปเดียวกัน คืน None ถ้าเหลือพื้นหลังไม่พอ
-
-    แยกแสงที่ค่อยๆ เปลี่ยนทั้งรูปออกก่อน แล้วย้ายมาเฉพาะลาย รอยต่อจึงแทบมองไม่เห็น
-    """
     source = np.array(img)[:SIDE, :SIDE].astype(np.float32)
     blocked = np.uint8(area | keep_out)
-    # มุมซ้ายบนของทุกชิ้นที่ไม่แตะบริเวณต้องห้าม
+    # หาชิ้นพื้นหลังที่ใช้ได้
     total = cv2.integral(blocked)
     free = np.argwhere(total[BLOCK:, BLOCK:] - total[:-BLOCK, BLOCK:] - total[BLOCK:, :-BLOCK] + total[:-BLOCK, :-BLOCK] == 0)
     if len(free) < 500:
         return None
+    # แยกแสงออก เหลือเฉพาะลาย
     y, x = np.mgrid[:SIDE, :SIDE].astype(np.float32) / SIDE
     terms = np.stack([np.ones_like(x), x, y, x * y, x * x, y * y], -1)
     light = terms @ np.linalg.lstsq(terms[blocked == 0], source[blocked == 0], rcond=None)[0]
@@ -90,14 +86,15 @@ def erase(img, area, keep_out, rng):
             h, w = min(BLOCK, SIDE - top), min(BLOCK, SIDE - left)
             sy, sx = free[rng.integers(len(free))]
             texture[top:top + h, left:left + w] = (source - light)[sy:sy + h, sx:sx + w]
-    inside = np.clip(cv2.distanceTransform(np.uint8(area), cv2.DIST_L2, 5) / 15, 0, 1)  # ค่อยๆ กลืนที่ขอบ
+    # กลืนขอบให้เนียน
+    inside = np.clip(cv2.distanceTransform(np.uint8(area), cv2.DIST_L2, 5) / 15, 0, 1)
     out = np.array(img)
     out[:SIDE, :SIDE] = np.clip(inside * (light + texture) + (1 - inside) * source, 0, 255)
     return Image.fromarray(out)
 
 
+# โมเดลเดิมแต่สุ่มน้ำหนักใหม่
 def randomized(cam):
-    """โมเดลโครงสร้างเดิมแต่สุ่มน้ำหนักใหม่ทั้งหมด"""
     model = copy.deepcopy(cam["model"])
     names = {id(m): n for n, m in cam["model"].named_modules()}
     for module in model.modules():
@@ -106,8 +103,8 @@ def randomized(cam):
     return cam | {"model": model, "layers": {k: model.get_submodule(names[id(m)]) for k, m in cam["layers"].items()}}
 
 
+# วาดรูปตัวอย่าง เส้นเขียวคือขอบตำหนิ
 def draw_examples(rows, file):
-    """แถวบนรูปเดิม แถวล่าง heat-map เส้นเขียวคือขอบตำหนิจริง"""
     columns = []
     for row in rows:
         lines, _ = cv2.findContours(np.uint8(row["mask"]), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
@@ -124,6 +121,7 @@ def draw_examples(rows, file):
     sheet.save(file)
 
 
+# หาโมเดลที่ดีที่สุด
 def best_key():
     results = {k: json.loads((RUNS / k / "result.json").read_text(encoding="utf-8"))
                for k in MODELS if (RUNS / k / "result.json").exists()}
@@ -132,6 +130,7 @@ def best_key():
     return max(results, key=lambda k: (results[k]["macro_f1"], results[k]["accuracy"]))
 
 
+# รันทุกการทดสอบแล้วบันทึก
 def main():
     key = sys.argv[1] if len(sys.argv) > 1 else best_key()
     predict = importlib.import_module(f"model.{key}").load(RUNS / key)
@@ -144,6 +143,7 @@ def main():
     print(f"{MODELS[key]}: {len(df)} images", flush=True)
 
     rows, start = [], time.time()
+    # ทดสอบ 1: จุดร้อน, ทดสอบ 2: ลบตำหนิเทียบกับลบพื้นหลัง
     for i, (name, label) in enumerate(zip(df.file_name, df.label), 1):
         img, mask = open_image(name), load_mask(name)
         near = grow(mask)
@@ -166,26 +166,30 @@ def main():
         if i % 10 == 0:
             print(f"{i}/{len(df)}  {time.time() - start:.0f}s", flush=True)
 
-    # ใช้ heat-map ของรูปถัดไปกับ mask ของรูปนี้: วัดว่าแค่ "ชี้แถวกลางรูป" ได้คะแนนเท่าไร
+    # ตัวเทียบ: ใช้ heat-map ของรูปอื่น
     order = rng.permutation(len(rows))
     for a, b in zip(order, np.roll(order, 1)):
         rows[a]["swap_hit"], rows[a]["swap_energy"] = pointing(rows[b]["heat"], rows[a]["near"])
 
+    # ทดสอบ 3: โมเดลที่ไม่ได้เรียน
     noise = randomized(predict.cam)
     sample = [rows[i] for i in rng.choice(len(rows), min(RANDOM_MODEL, len(rows)), replace=False)]
     for row in sample:
         row["random_hit"], row["random_energy"] = pointing(heat_of(noise, row["img"], row["answer"]), row["near"])
 
+    # ค่าเฉลี่ยของแต่ละช่อง
     def mean(field, group=rows):
         values = [r[field] for r in group if field in r]
         return float(np.mean(values)) if values else None
 
+    # สรุปผลการลบ
     def erasing(what, group):
         group = [r for r in group if f"{what}_answer" in r]
         answers = [r[f"{what}_answer"] for r in group]
         return {"images": len(group), "changed": sum(a != r["answer"] for a, r in zip(answers, group)),
                 "answers": {str(a): answers.count(a) for a in sorted(set(answers))}, "prob": mean(f"{what}_prob", group)}
 
+    # สรุปผลของกลุ่มรูป
     def summary(group):
         fields = ("area", "hit", "center", "swap_hit", "energy", "swap_energy", "prob")
         return {"images": len(group), **{f: mean(f, group) for f in fields},

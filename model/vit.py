@@ -1,7 +1,4 @@
-"""ViT-S/16: fine-tune ทั้งตัว โดย layer ต้นๆ ใช้ learning rate ต่ำกว่า layer ท้าย
-
-    python -m model.vit
-"""
+# ViT-S/16: เทรนทั้งโมเดล
 import timm
 import torch
 from timm.optim import param_groups_layer_decay
@@ -14,10 +11,12 @@ NORM = ((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
 LR = 2e-4
 
 
+# สร้างโมเดล
 def build(pretrained, size):
     return timm.create_model(ARCH, pretrained=pretrained, num_classes=6, img_size=size, drop_path_rate=0.1)
 
 
+# เทรน โดย layer ต้นๆ เรียนช้ากว่า layer ท้าย
 def train(args):
     model = build(True, args.size)
     groups = [
@@ -27,11 +26,13 @@ def train(args):
     fit_classifier(NAME, model, model.head, groups, args, NORM)
 
 
+# โหลดโมเดลที่เทรนแล้ว
 def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location="cpu")
     model = build(False, saved["size"])
     model.load_state_dict(saved["state"])
     predict = make_predictor(model, saved["size"], NORM)
+    # layer ที่ดู Score-CAM ได้
     predict.cam = {"model": model, "size": saved["size"], "norm": NORM, "prefix": model.num_prefix_tokens,
                    "layers": {str(n): model.blocks[n - 1].norm1 for n in (4, 8, 12)}, "default": "8"}
     return predict

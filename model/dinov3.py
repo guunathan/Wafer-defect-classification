@@ -1,9 +1,4 @@
-"""DINOv3 ViT-S/16: ไม่แตะตัวหลัก ใช้เป็นตัวสกัด feature แล้วเทรนแค่ head เล็กๆ
-
-    python -m model.dinov3
-
-สกัด feature ครั้งเดียวแล้วเก็บไว้ การเทรน head จึงใช้เวลาไม่กี่วินาทีต่อ epoch
-"""
+# DINOv3: ตัวหลักคงเดิม เทรนเฉพาะ head
 import timm
 import torch
 from torch import nn
@@ -13,27 +8,29 @@ from model.common import (DEVICE, IMAGENET, Run, SemDataset, balanced_sampler, c
 
 NAME = "dinov3"
 ARCH = "vit_small_patch16_dinov3.lvd1689m"
-VIEWS = 2  # จำนวนรอบ augment ต่อรูป เพิ่มจากรูปต้นฉบับ
+# จำนวนรอบ augment ต่อรูป
+VIEWS = 2
 
 
+# ตัวสกัด feature
 def build_backbone():
     return timm.create_model(ARCH, pretrained=True, num_classes=0).to(DEVICE).eval()
 
 
+# ตัวจำแนก label
 def build_head(dim):
     return nn.Sequential(nn.BatchNorm1d(dim), nn.Dropout(0.2), nn.Linear(dim, 6)).to(DEVICE)
 
 
+# สกัด feature ของรูป
 @torch.inference_mode()
 def features(backbone, x):
-    """ต่อ class token กับค่าเฉลี่ยของ patch token"""
     tokens = backbone.forward_features(x.to(DEVICE))
     return torch.cat([tokens[:, 0], tokens[:, backbone.num_prefix_tokens:].mean(1)], 1).float()
 
 
+# รวมตัวหลักกับ head ไว้ใช้กับ Score-CAM
 class Classifier(nn.Module):
-    """รวมตัวหลักกับ head เป็นโมเดลเดียว สำหรับ Score-CAM"""
-
     def __init__(self, backbone, head):
         super().__init__()
         self.backbone, self.head = backbone, head
@@ -42,6 +39,7 @@ class Classifier(nn.Module):
         return self.head(features(self.backbone, x))
 
 
+# สกัด feature ทั้งชุดเก็บไว้
 def extract(backbone, df, args, train, run, done, total):
     feats, labels = [], []
     for x, y in make_loader(SemDataset(df, args.size, train=train), args.batch):
@@ -52,6 +50,7 @@ def extract(backbone, df, args, train, run, done, total):
     return torch.cat(feats), torch.cat(labels), done
 
 
+# เทรน head จาก feature ที่เก็บไว้
 def train(args):
     seed_all()
     run = Run(NAME, args.epochs)
@@ -66,7 +65,7 @@ def train(args):
             x, y, done = extract(backbone, train_df, args, view > 0, run, done, total)
             xs.append(x), ys.append(y)
         x_val, y_val, _ = extract(backbone, val_df, args, False, run, done, total)
-        xs = torch.stack(xs)  # [view, รูป, feature]
+        xs = torch.stack(xs)
         y_train = ys[0]
 
         head = build_head(xs.shape[-1])
@@ -99,6 +98,7 @@ def train(args):
         raise
 
 
+# โหลดโมเดลที่เทรนแล้ว
 def load(run_dir):
     saved = torch.load(run_dir / "best.pt", map_location=DEVICE)
     backbone = build_backbone()
@@ -111,6 +111,7 @@ def load(run_dir):
         x = to_tensor(img, saved["size"])[None]
         return head(features(backbone, x)).softmax(1)[0].cpu().numpy()
 
+    # layer ที่ดู Score-CAM ได้
     predict.cam = {"model": Classifier(backbone, head), "size": saved["size"], "norm": IMAGENET,
                    "prefix": backbone.num_prefix_tokens,
                    "layers": {str(n): backbone.blocks[n - 1].norm1 for n in (4, 8, 12)}, "default": "8"}

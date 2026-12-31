@@ -1,10 +1,4 @@
-"""ส่วนที่ทุกโมเดลใช้ร่วมกัน: อ่านข้อมูล, ปรับรูป, วัดผล, บันทึกความคืบหน้า, ลูปเทรน
-
-ทุกไฟล์โมเดลมี 2 ฟังก์ชันเหมือนกัน
-    train(args)    เทรนแล้วบันทึกผลลง runs/<ชื่อ>/
-    load(run_dir)  คืนฟังก์ชัน predict(รูป PIL) -> ความน่าจะเป็นของ label 1-6
-                   โมเดลที่ใช้ Score-CAM ได้จะมี predict.cam บอก layer ที่ดูได้ (ใช้ใน score_cam.py)
-"""
+# ส่วนที่ทุกโมเดลใช้ร่วมกัน: ข้อมูล การวัดผล และการเทรน
 import argparse
 import json
 import os
@@ -21,6 +15,7 @@ from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 from model import IMAGES, RUNS, SCORED_LABELS, SPLITS
 
+# ใช้ GPU ถ้ามี
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 GPU = DEVICE == "cuda"
 NUM_CLASSES = 6
@@ -28,8 +23,7 @@ IMAGENET = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
 SCORED = [label - 1 for label in SCORED_LABELS]
 
 
-# ---------- ข้อมูล ----------
-
+# อ่านรายชื่อรูปของชุดที่เลือก
 def load_split(split, limit=None):
     if not SPLITS.exists():
         raise SystemExit("data/splits.csv not found. Run: python python/split_data.py")
@@ -40,24 +34,25 @@ def load_split(split, limit=None):
     return df
 
 
+# เปิดรูปเป็นขาวดำ
 def open_image(name):
     return Image.open(IMAGES / name).convert("L")
 
 
+# ตัดขอบดำออก
 def crop_border(img):
-    """ตัดแถบดำที่ขอบขวาของรูป SEM ออก"""
     return img.crop((0, 0, 474, 474))
 
 
+# แปลงรูปเป็น tensor
 def to_tensor(img, size, norm=IMAGENET):
-    """รูปขาวดำ -> tensor 3 channel ที่ปรับขนาดและ normalize แล้ว"""
     x = torch.from_numpy(np.array(crop_border(img).resize((size, size), Image.BILINEAR), np.float32) / 255)
     mean, std = (torch.tensor(v).view(3, 1, 1) for v in norm)
     return (x.expand(3, -1, -1) - mean) / std
 
 
+# สุ่มหมุน เลื่อน ปรับแสง (ไม่พลิก เพราะทิศเงามีความหมาย)
 def augment(img, mask=None):
-    """เลื่อน หมุนเล็กน้อย ปรับแสง (ไม่พลิกรูป เพราะทิศของเงาช่วยแยกก้อนนูนกับหลุม)"""
     w, h = img.size
     angle = random.uniform(-10, 10)
     shift = (random.uniform(-0.06, 0.06) * w, random.uniform(-0.06, 0.06) * h)
@@ -70,6 +65,7 @@ def augment(img, mask=None):
     return img, mask.rotate(angle, Image.NEAREST, translate=shift, fillcolor=0)
 
 
+# ชุดข้อมูลรูปกับ label
 class SemDataset(Dataset):
     def __init__(self, df, size, norm=IMAGENET, train=False):
         self.df, self.size, self.norm, self.train = df, size, norm, train
@@ -84,20 +80,19 @@ class SemDataset(Dataset):
         return to_tensor(img, self.size, self.norm), int(self.df.label[i]) - 1
 
 
+# หยิบ label ที่มีน้อยให้บ่อยขึ้น
 def balanced_sampler(df, samples):
-    """หยิบ label ที่มีน้อยให้บ่อยขึ้น ใช้รากที่สองเพื่อไม่ให้รูปไม่กี่รูปถูกหยิบซ้ำมากเกินไป"""
     counts = df.label.map(df.label.value_counts())
     return WeightedRandomSampler(np.array(1 / np.sqrt(counts)), samples)
 
 
+# ป้อนรูปทีละ batch
 def make_loader(dataset, batch, sampler=None):
     return DataLoader(dataset, batch, sampler=sampler, num_workers=2 if GPU else 0, pin_memory=GPU)
 
 
-# ---------- วัดผล ----------
-
+# คำนวณคะแนน
 def compute_metrics(y, pred):
-    """y และ pred เป็นเลข 0-5 (label ลบ 1)"""
     scored = dict(labels=SCORED, average="macro", zero_division=0)
     every = list(range(NUM_CLASSES))
     recall = recall_score(y, pred, labels=every, average=None, zero_division=0)
@@ -111,10 +106,11 @@ def compute_metrics(y, pred):
     }
 
 
+# วัดผลและจับเวลาทีละรูป
 def evaluate_predictor(predict, split, limit=None, on_step=None):
-    """วัดผลด้วยฟังก์ชัน predict ตัวเดียวกับที่หน้าเว็บเรียก ทีละรูป พร้อมจับเวลา"""
     df = load_split(split, limit)
-    predict(open_image(df.file_name[0]))  # รอบแรกช้ากว่าปกติ จึงไม่นับเวลา
+    # รอบแรกช้า จึงไม่นับเวลา
+    predict(open_image(df.file_name[0]))
     pred, times = [], []
     for i, name in enumerate(df.file_name):
         img = open_image(name)
@@ -127,24 +123,22 @@ def evaluate_predictor(predict, split, limit=None, on_step=None):
     return metrics | {"ms_per_image": float(np.median(times) * 1000), "images": len(df)}
 
 
-# ---------- บันทึกความคืบหน้าให้หน้าเว็บอ่าน ----------
-
+# เขียนไฟล์แบบไม่ให้เว็บอ่านเจอครึ่งเดียว
 def write_json(path, data):
-    """เขียนไฟล์ชั่วคราวก่อนแล้วค่อยสลับ หน้าเว็บจึงไม่เจอไฟล์ที่เขียนค้างครึ่งเดียว"""
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     for _ in range(50):
         try:
             os.replace(tmp, path)
             return
-        except PermissionError:  # Windows: หน้าเว็บกำลังอ่านไฟล์อยู่พอดี
+        # ไฟล์ถูกอ่านอยู่ รอแล้วลองใหม่
+        except PermissionError:
             time.sleep(0.02)
     os.replace(tmp, path)
 
 
+# บันทึกความคืบหน้าลง runs/
 class Run:
-    """runs/<ชื่อ>/  status.json = ตอนนี้ถึงไหน, metrics.jsonl = ผลแต่ละ epoch, result.json = ผลสุดท้าย"""
-
     def __init__(self, name, epochs):
         self.name, self.epochs, self.start = name, epochs, time.time()
         self.dir = RUNS / name
@@ -155,18 +149,20 @@ class Run:
         self.last_write = 0.0
         self.status("training", epoch=0)
 
+    # บันทึกสถานะปัจจุบัน
     def status(self, state, **info):
         write_json(self.dir / "status.json", {
             "state": state, "epochs": self.epochs, "pid": os.getpid(), "device": DEVICE,
             "started": self.start, "updated": time.time(), **info})
 
+    # อัปเดตทุก 1 วินาที
     def step(self, epoch, step, steps, loss=None, phase="train"):
         if time.time() - self.last_write > 1:
             self.last_write = time.time()
             self.status("training", epoch=epoch, step=step, steps=steps, loss=loss, phase=phase)
 
+    # บันทึกผล epoch คืน True ถ้าดีที่สุด
     def log_epoch(self, epoch, loss, metrics):
-        """บันทึกผลของ epoch คืน True ถ้าเป็น epoch ที่ดีที่สุดจนถึงตอนนี้"""
         row = {"epoch": epoch, "loss": loss, "accuracy": metrics["accuracy"], "macro_f1": metrics["macro_f1"],
                "seconds": time.time() - self.start}
         with open(self.dir / "metrics.jsonl", "a", encoding="utf-8") as f:
@@ -179,8 +175,8 @@ class Run:
             return True
         return False
 
+    # วัดผลสุดท้ายแล้วบันทึก
     def finish(self, predict, params, limit=None, **extra):
-        """วัดผลสุดท้ายบน validate แล้วบันทึก result.json"""
         result = evaluate_predictor(
             predict, "val", limit, lambda i, n: self.step(self.epochs, i, n, phase="evaluate"))
         result |= {"params_m": params / 1e6, "train_seconds": time.time() - self.start, "device": DEVICE, **extra}
@@ -191,17 +187,17 @@ class Run:
         return result
 
 
-# ---------- เทรนโมเดล classification (ResNet, ViT, YOLO26 ใช้ร่วมกัน) ----------
-
+# นับพารามิเตอร์
 def count_params(model):
     return sum(p.numel() for p in model.parameters())
 
 
+# YOLO คืนค่าเป็นคู่ จึงต้องแยก
 def logits_of(output):
-    """ตอน eval YOLO คืน (ความน่าจะเป็น, logits) ส่วนโมเดลอื่นคืน logits ตรงๆ"""
     return output[1] if isinstance(output, (tuple, list)) else output
 
 
+# สร้างฟังก์ชันทำนายจากโมเดล
 def make_predictor(model, size, norm=IMAGENET):
     model.to(DEVICE).eval()
 
@@ -213,6 +209,7 @@ def make_predictor(model, size, norm=IMAGENET):
     return predict
 
 
+# วัดผลทั้งชุดหลังจบ epoch
 @torch.inference_mode()
 def eval_loader(model, loader):
     model.eval()
@@ -223,11 +220,8 @@ def eval_loader(model, loader):
     return compute_metrics(torch.cat(y).numpy(), torch.cat(pred).numpy())
 
 
+# เทรน: epoch แรกเฉพาะ head จากนั้นทั้งโมเดล
 def fit_classifier(name, model, head, param_groups, args, norm=IMAGENET):
-    """epoch แรกเทรนเฉพาะ head จากนั้นปลดทั้งโมเดล เก็บ epoch ที่ macro-F1 บน validate ดีที่สุด
-
-    param_groups: รายการ {"params": ..., "lr": ...} ของช่วงที่ปลดทั้งโมเดล
-    """
     seed_all()
     run = Run(name, args.epochs)
     try:
@@ -255,7 +249,7 @@ def fit_classifier(name, model, head, param_groups, args, norm=IMAGENET):
                 scheduler = torch.optim.lr_scheduler.OneCycleLR(
                     optimizer, [g["lr"] for g in param_groups], total_steps=total, pct_start=0.15)
 
-            # ตอนเทรนเฉพาะ head ตัวหลักต้องอยู่โหมด eval ไม่ให้ค่า BatchNorm ขยับ
+            # คงค่า BatchNorm ไว้ตอนเทรนเฉพาะ head
             model.train(not head_only)
             head.train()
             total_loss = 0.0
@@ -273,6 +267,7 @@ def fit_classifier(name, model, head, param_groups, args, norm=IMAGENET):
             if run.log_epoch(epoch, total_loss / len(loader), eval_loader(model, val_loader)):
                 torch.save({"state": model.state_dict(), "size": args.size}, run.dir / "best.pt")
 
+        # ใช้ epoch ที่ดีที่สุด
         model.load_state_dict(torch.load(run.dir / "best.pt", map_location=DEVICE)["state"])
         run.finish(make_predictor(model, args.size, norm), count_params(model), args.limit)
     except BaseException as e:
@@ -280,16 +275,15 @@ def fit_classifier(name, model, head, param_groups, args, norm=IMAGENET):
         raise
 
 
-# ---------- ตัวเลือกบรรทัดคำสั่ง ----------
-
+# ล็อกการสุ่มให้ได้ผลเดิม
 def seed_all(seed=42):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
 
+# ตัวเลือกคำสั่ง ค่าคู่คือ (CPU, GPU)
 def parse_args(epochs=(8, 15), samples=(1600, 3215), batch=(16, 32), size=(224, 384)):
-    """ค่าเริ่มต้นเป็นคู่ (ไม่มี GPU, มี GPU)"""
     p = argparse.ArgumentParser()
     p.add_argument("--epochs", type=int, default=epochs[GPU])
     p.add_argument("--samples", type=int, default=samples[GPU], help="images drawn per epoch")
@@ -297,4 +291,3 @@ def parse_args(epochs=(8, 15), samples=(1600, 3215), batch=(16, 32), size=(224, 
     p.add_argument("--size", type=int, default=size[GPU])
     p.add_argument("--limit", type=int, help="use only N validation images (quick test)")
     return p.parse_args()
-

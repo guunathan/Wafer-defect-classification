@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { getRandom, imageUrl, pct, predict, scoreCam } from "./api.js";
 
+// ข้อความ error
 const ERRORS = {
   no_model: "ยังไม่มีโมเดลที่เทรนเสร็จ จึงแสดงได้แค่รูป",
   server_error: "โมเดลทำงานไม่สำเร็จ ดูสาเหตุได้ใน Terminal",
 };
 const errorText = (e) => ERRORS[e.message] ?? "โหลดไม่ได้ ตรวจว่าโปรแกรมใน Terminal ยังทำงานอยู่ แล้วกดใหม่";
 
+// ภาพหมุนพร้อมจับเวลา
 function Loading({ text }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -23,6 +25,7 @@ function Loading({ text }) {
   );
 }
 
+// ผลทำนาย
 function Result({ answer, classes }) {
   const name = (label) => `${label} ${classes[label] ?? ""}`.trim();
   const right = answer.true_label === answer.label;
@@ -41,15 +44,19 @@ function Result({ answer, classes }) {
   );
 }
 
+// สุ่มรูป ทำนาย และแสดง heat-map
 export default function Inspector({ classes }) {
   const [file, setFile] = useState(null);
   const [answer, setAnswer] = useState(null);
-  const [heats, setHeats] = useState({});   // heat-map ของรูปนี้ แยกตาม layer
+  // heat-map แยกตาม layer
+  const [heats, setHeats] = useState({});
   const [layer, setLayer] = useState(null);
-  const [busy, setBusy] = useState(null);   // null | "predict" | "cam"
+  // งานที่กำลังทำ: predict หรือ cam
+  const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
   const [camError, setCamError] = useState("");
 
+  // ขอ heat-map ของ layer
   async function showLayer(name, target, label) {
     setLayer(name);
     setCamError("");
@@ -62,6 +69,7 @@ export default function Inspector({ classes }) {
     }
   }
 
+  // กดปุ่มสุ่มรูป
   async function pick() {
     setBusy("predict");
     setError("");
@@ -84,6 +92,7 @@ export default function Inspector({ classes }) {
     }
   }
 
+  // เปลี่ยน layer (มีแล้วไม่โหลดซ้ำ)
   async function changeLayer(name) {
     if (heats[name]) {
       setCamError("");
